@@ -38,6 +38,8 @@ DEFINE TEMP-TABLE ttColor NO-UNDO
   FIELD iColor AS INTEGER
   INDEX iPrim AS PRIMARY cName.
 
+DEFINE VARIABLE gcUserName AS CHARACTER NO-UNDO.
+
 /* TT to map font numbers to names */
 DEFINE TEMP-TABLE ttFont NO-UNDO
   FIELD cName  AS CHARACTER
@@ -1913,6 +1915,7 @@ PROCEDURE getFields :
     hBufferFile:FIND-UNIQUE(SUBSTITUTE('WHERE _file-name = &1 AND _File._File-Number < 32768', QUOTER(pcTableName)),NO-LOCK).
     IF hBufferFile::_crc <> bTable.cCrc THEN
     DO:
+      DELETE OBJECT hBufferFile NO-ERROR.
       /* It seems that it is not possible to refresh the schema cache of the running
        * session. You just have to restart your session.
        */
@@ -1931,6 +1934,8 @@ PROCEDURE getFields :
       FIND bTable WHERE bTable.cDatabase = pcDatabase AND bTable.cTableName = pcTableName NO-ERROR.
       IF NOT AVAILABLE bTable THEN RETURN.
     END.
+    ELSE
+      DELETE OBJECT hBufferFile NO-ERROR.
     PUBLISH "DD:Timer" ("stop", 'getFields - step 1: verify CRC').
 
     /* First look in the memory-cache */
@@ -2027,6 +2032,43 @@ PROCEDURE getFields :
   /* If none selected, set mask to 'all' */
   IF cSelectedFields = ? THEN cSelectedFields = '*'.
 
+  DEFINE VARIABLE hBfFieldName       AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfDataType        AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfInitial         AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfFormat          AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfWidth           AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfLabel           AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfExtent          AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfMandatory       AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfColLabel        AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfDecimals        AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfFieldRpos       AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfValExp          AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfValMsg          AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfHelp            AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfDesc            AS HANDLE      NO-UNDO.
+  DEFINE VARIABLE hBfViewAs          AS HANDLE      NO-UNDO.
+
+  /* Cache buffer-field handles once outside the loop */
+  ASSIGN
+    hBfFieldName = hBufferField:BUFFER-FIELD('_field-name')
+    hBfDataType  = hBufferField:BUFFER-FIELD('_data-type')
+    hBfInitial   = hBufferField:BUFFER-FIELD('_initial')
+    hBfFormat    = hBufferField:BUFFER-FIELD('_format')
+    hBfWidth     = hBufferField:BUFFER-FIELD('_width')
+    hBfLabel     = hBufferField:BUFFER-FIELD('_label')
+    hBfExtent    = hBufferField:BUFFER-FIELD('_Extent')
+    hBfMandatory = hBufferField:BUFFER-FIELD('_mandatory')
+    hBfColLabel  = hBufferField:BUFFER-FIELD('_Col-label')
+    hBfDecimals  = hBufferField:BUFFER-FIELD('_Decimals')
+    hBfFieldRpos = hBufferField:BUFFER-FIELD('_Field-rpos')
+    hBfValExp    = hBufferField:BUFFER-FIELD('_ValExp')
+    hBfValMsg    = hBufferField:BUFFER-FIELD('_ValMsg')
+    hBfHelp      = hBufferField:BUFFER-FIELD('_Help')
+    hBfDesc      = hBufferField:BUFFER-FIELD('_Desc')
+    hBfViewAs    = hBufferField:BUFFER-FIELD('_View-as')
+    .
+
   REPEAT WHILE NOT hQuery:QUERY-OFF-END:
 
     CREATE bField.
@@ -2035,33 +2077,33 @@ PROCEDURE getFields :
       bField.cTableCacheId = bTable.cCacheId
       bField.cDatabase     = pcDatabase
       bField.cTablename    = pcTableName
-      bField.cFieldName    = hBufferField:BUFFER-FIELD('_field-name'):BUFFER-VALUE
+      bField.cFieldName    = hBfFieldName:BUFFER-VALUE
 
-      bField.lShow         = CAN-DO(cSelectedFields, hBufferField:BUFFER-FIELD('_field-name'):BUFFER-VALUE)
+      bField.lShow         = CAN-DO(cSelectedFields, bField.cFieldName)
       bField.iOrder        = iFieldOrder
       bField.iOrderOrg     = iFieldOrder
 
-      bField.cFullName     = hBufferField:BUFFER-FIELD('_field-name'):BUFFER-VALUE
-      bField.cDataType     = hBufferField:BUFFER-FIELD('_data-type'):BUFFER-VALUE
-      bField.cInitial      = hBufferField:BUFFER-FIELD('_initial'):BUFFER-VALUE
-      bField.cFormat       = hBufferField:BUFFER-FIELD('_format'):BUFFER-VALUE
-      bField.cFormatOrg    = hBufferField:BUFFER-FIELD('_format'):BUFFER-VALUE
-      bField.iWidth        = hBufferField:BUFFER-FIELD('_width'):BUFFER-VALUE
-      bField.cLabel        = hBufferField:BUFFER-FIELD('_label'):BUFFER-VALUE
-      bField.lPrimary      = CAN-DO(cPrimIndexFields, bField.cFieldName)
-      bField.iExtent       = hBufferField:BUFFER-FIELD('_Extent'):BUFFER-VALUE
-      bField.lMandatory    = hBufferField:BUFFER-FIELD('_mandatory'):BUFFER-VALUE
-      bField.lUniqueIdx    = CAN-DO(cUniqueIndexFields,bField.cFieldName)
+      bField.cFullName     = bField.cFieldName
+      bField.cDataType     = hBfDataType:BUFFER-VALUE
+      bField.cInitial      = hBfInitial:BUFFER-VALUE
+      bField.cFormat       = hBfFormat:BUFFER-VALUE
+      bField.cFormatOrg    = bField.cFormat
+      bField.iWidth        = hBfWidth:BUFFER-VALUE
+      bField.cLabel        = hBfLabel:BUFFER-VALUE
+      bField.lPrimary      = (LOOKUP(bField.cFieldName, cPrimIndexFields) > 0)
+      bField.iExtent       = hBfExtent:BUFFER-VALUE
+      bField.lMandatory    = hBfMandatory:BUFFER-VALUE
+      bField.lUniqueIdx    = (LOOKUP(bField.cFieldName, cUniqueIndexFields) > 0)
 
       /* New fields as per v19 */
-      bField.cColLabel     = hBufferField:BUFFER-FIELD('_Col-label'):BUFFER-VALUE
-      bField.iDecimals     = hBufferField:BUFFER-FIELD('_Decimals'):BUFFER-VALUE
-      bField.iFieldRpos    = hBufferField:BUFFER-FIELD('_Field-rpos'):BUFFER-VALUE
-      bField.cValExp       = hBufferField:BUFFER-FIELD('_ValExp'):BUFFER-VALUE
-      bField.cValMsg       = hBufferField:BUFFER-FIELD('_ValMsg'):BUFFER-VALUE
-      bField.cHelp         = hBufferField:BUFFER-FIELD('_Help'):BUFFER-VALUE
-      bField.cDesc         = hBufferField:BUFFER-FIELD('_Desc'):BUFFER-VALUE
-      bField.cViewAs       = hBufferField:BUFFER-FIELD('_View-as'):BUFFER-VALUE
+      bField.cColLabel     = hBfColLabel:BUFFER-VALUE
+      bField.iDecimals     = hBfDecimals:BUFFER-VALUE
+      bField.iFieldRpos    = hBfFieldRpos:BUFFER-VALUE
+      bField.cValExp       = hBfValExp:BUFFER-VALUE
+      bField.cValMsg       = hBfValMsg:BUFFER-VALUE
+      bField.cHelp         = hBfHelp:BUFFER-VALUE
+      bField.cDesc         = hBfDesc:BUFFER-VALUE
+      bField.cViewAs       = hBfViewAs:BUFFER-VALUE
       .
     ASSIGN
       bField.cXmlNodeName  = getXmlNodeName(bField.cFieldName)
@@ -2416,7 +2458,9 @@ PROCEDURE getTablesFiltered :
   DEFINE VARIABLE cSearchFld  AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cThisField  AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE iSearch     AS INTEGER     NO-UNDO.
-  DEFINE VARIABLE iField      AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iPos        AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iNext       AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iFieldsLen  AS INTEGER     NO-UNDO.
   DEFINE VARIABLE lRejected   AS LOGICAL     NO-UNDO.
   DEFINE VARIABLE lFieldFound AS LOGICAL     NO-UNDO.
   DEFINE VARIABLE lNormal     AS LOGICAL     NO-UNDO.
@@ -2499,11 +2543,17 @@ PROCEDURE getTablesFiltered :
       ELSE
       DO:
         lFieldFound = FALSE.
+        iFieldsLen  = LENGTH(ttTable.cFields).
+        iPos        = 1.
 
         #Field:
-        DO iField = 1 TO NUM-ENTRIES(ttTable.cFields):
-          cThisField = ENTRY(iField,ttTable.cFields).
-          IF CAN-DO(cSearchFld,cThisField) THEN
+        DO WHILE iPos <= iFieldsLen:
+          iNext = INDEX(ttTable.cFields, ",", iPos).
+          IF iNext = 0 THEN iNext = iFieldsLen + 1.
+          cThisField = SUBSTRING(ttTable.cFields, iPos, iNext - iPos).
+          iPos = iNext + 1.
+
+          IF CAN-DO(cSearchFld, cThisField) THEN
           DO:
             lFieldFound = TRUE.
             LEAVE #Field.
@@ -2524,16 +2574,23 @@ PROCEDURE getTablesFiltered :
       END.
       ELSE
       DO:
-        lRejected = FALSE.
+        lRejected  = FALSE.
+        iFieldsLen = LENGTH(ttTable.cFields).
+        iPos       = 1.
+
         #Field:
-        DO iField = 1 TO NUM-ENTRIES(ttTable.cFields):
-          cThisField = ENTRY(iField,ttTable.cFields).
-          IF CAN-DO(cSearchFld,cThisField) THEN
+        DO WHILE iPos <= iFieldsLen:
+          iNext = INDEX(ttTable.cFields, ",", iPos).
+          IF iNext = 0 THEN iNext = iFieldsLen + 1.
+          cThisField = SUBSTRING(ttTable.cFields, iPos, iNext - iPos).
+          iPos = iNext + 1.
+
+          IF CAN-DO(cSearchFld, cThisField) THEN
           DO:
             lRejected = TRUE.
             LEAVE #Field.
           END.
-        END. /* do iField */
+        END. /* do while iPos */
         IF lRejected THEN NEXT #Table.
       END. /* else */
     END. /* do iSearch */
@@ -2787,10 +2844,12 @@ PROCEDURE readConfigFile :
 
   DEFINE VARIABLE cFile      AS LONGCHAR    NO-UNDO.
   DEFINE VARIABLE cLine      AS CHARACTER   NO-UNDO.
-  DEFINE VARIABLE cChunk     AS LONGCHAR    NO-UNDO.
   DEFINE VARIABLE cSection   AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cTrimChars AS CHARACTER   NO-UNDO.
-  DEFINE VARIABLE iLine      AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iStart     AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iEnd       AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iFileLen   AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iLineLen   AS INTEGER     NO-UNDO.
 
   {&timerStart}
   DEFINE BUFFER bfConfig FOR ttConfig.
@@ -2801,14 +2860,21 @@ PROCEDURE readConfigFile :
   IF ERROR-STATUS:ERROR THEN cFile = readFile(pcConfigFile).
 
   cTrimChars = " " + CHR(1) + "~r". /* space / chr-1 / LF */
+  iFileLen   = LENGTH(cFile).
+  iStart     = 1.
 
-  /* Process line by line */
+  /* Process line by line in O(N) using INDEX instead of O(N^2) ENTRY() on LONGCHAR */
   #LineLoop:
-  DO iLine = 1 TO NUM-ENTRIES(cFile,"~n"):
+  DO WHILE iStart <= iFileLen:
 
-    cChunk = ENTRY(iLine,cFile,"~n").
-    cChunk = SUBSTRING(cChunk, 1,20000). /* trim very long lines */
-    cLine = TRIM(cChunk, cTrimChars).    /* remove junk */
+    iEnd = INDEX(cFile, "~n", iStart).
+    IF iEnd = 0 THEN iEnd = iFileLen + 1.
+
+    iLineLen = MINIMUM(20000, iEnd - iStart). /* trim very long lines */
+    cLine = TRIM(STRING(SUBSTRING(cFile, iStart, iLineLen)), cTrimChars). /* remove junk */
+    iStart = iEnd + 1.
+
+    IF cLine = "" THEN NEXT #LineLoop.
 
     /* Section line */
     IF cLine MATCHES "[*]" THEN
@@ -2897,17 +2963,27 @@ PROCEDURE resizeFilterFields :
   DEFINE VARIABLE hButton       AS HANDLE  NO-UNDO.
   DEFINE VARIABLE hFilterField  AS HANDLE  NO-UNDO.
   DEFINE VARIABLE iFilter       AS INTEGER NO-UNDO.
+  DEFINE VARIABLE iNumFilters   AS INTEGER NO-UNDO.
+  DEFINE VARIABLE iFilterY      AS INTEGER NO-UNDO.
 
   {&timerStart}
 
-  /* To prevent drawing error, make all fields small */
+  ASSIGN
+    iNumFilters = NUM-ENTRIES(pcFilterFields)
+    iFilterY    = phBrowse:Y - 23
+    .
+
+  /* To prevent drawing error, shrink and park filter fields before repositioning */
   PUBLISH "DD:Timer" ("start", "resizeFilterFields:makeSmall").
-  DO iField = 1 TO NUM-ENTRIES(pcFilterFields):
+  DO iField = 1 TO iNumFilters:
     hFilterField = HANDLE(ENTRY(iField,pcFilterFields)).
-    hFilterField:VISIBLE      = NO.
-    hFilterField:X            = phBrowse:X.
-    hFilterField:Y            = phBrowse:Y - 23.
-    hFilterField:WIDTH-PIXELS = 1.
+    IF hFilterField:VISIBLE OR hFilterField:WIDTH-PIXELS > 1 OR hFilterField:X <> phBrowse:X THEN
+      ASSIGN
+        hFilterField:VISIBLE      = NO
+        hFilterField:WIDTH-PIXELS = 1
+        hFilterField:X            = phBrowse:X
+        hFilterField:Y            = iFilterY
+        .
   END.
   PUBLISH "DD:Timer" ("stop", "resizeFilterFields:makeSmall").
 
@@ -2916,9 +2992,11 @@ PROCEDURE resizeFilterFields :
   ASSIGN iRightEdge = phBrowse:X + phBrowse:WIDTH-PIXELS.
   DO iButton = NUM-ENTRIES(pcButtons) TO 1 BY -1:
     hButton = HANDLE(ENTRY(iButton,pcButtons)).
-    hButton:X = iRightEdge - hButton:WIDTH-PIXELS.
-    hButton:Y = phBrowse:Y - 23. /* filter buttons close to the browse */
-    iRightEdge = hButton:X + 0. /* A little margin between buttons */
+    ASSIGN
+      hButton:X = iRightEdge - hButton:WIDTH-PIXELS
+      hButton:Y = iFilterY /* filter buttons close to the browse */
+      iRightEdge = hButton:X
+      .
   END.
   PUBLISH "DD:Timer" ("stop", "resizeFilterFields:reposition").
 
@@ -2927,32 +3005,17 @@ PROCEDURE resizeFilterFields :
    * Resize and reposition the fields from left to right,
    * use the space between browse:x and iRightEdge
    */
-
-  /* Take the left side of the first visible column as a starting point. */
-  PUBLISH "DD:Timer" ("start", "resizeFilterFields:firstVisibleColumn").
-  firstVisibleColumn:
-  DO iField = 1 TO phBrowse:NUM-COLUMNS:
-    hColumn = phBrowse:GET-BROWSE-COLUMN(iField):HANDLE.
-
-    IF hColumn:X > 0 AND hColumn:VISIBLE THEN
-    DO:
-      iCurrentPos = phBrowse:X + hColumn:X.
-      LEAVE firstVisibleColumn.
-    END.
-  END.
-  PUBLISH "DD:Timer" ("stop", "resizeFilterFields:firstVisibleColumn").
-
   PUBLISH "DD:Timer" ("start", "resizeFilterFields:#Field").
   #Field:
   DO iField = 1 TO phBrowse:NUM-COLUMNS:
 
-    hColumn = phBrowse:GET-BROWSE-COLUMN(iField):handle.
+    hColumn = phBrowse:GET-BROWSE-COLUMN(iField).
 
     /* Some types cannot have a filter */
     IF hColumn:DATA-TYPE = 'raw' THEN NEXT #Field.
 
     iFilter = iFilter + 1.
-    IF iFilter > NUM-ENTRIES(pcFilterFields) THEN LEAVE #Field.
+    IF iFilter > iNumFilters THEN LEAVE #Field.
 
     /* Determine the handle of the filterfield */
     hFilterField = HANDLE(ENTRY(iFilter, pcFilterFields)).
@@ -2960,7 +3023,7 @@ PROCEDURE resizeFilterFields :
     /* If the column is hidden, make the filter hidden and go to the next */
     IF NOT hColumn:VISIBLE THEN
     DO:
-      hFilterField:VISIBLE = NO.
+      IF hFilterField:VISIBLE THEN hFilterField:VISIBLE = NO.
       NEXT #Field.
     END.
 
@@ -2978,10 +3041,14 @@ PROCEDURE resizeFilterFields :
     IF iCurrentPos + iWidth > iRightEdge THEN iWidth = iRightEdge - iCurrentPos.
 
     /* Ok, seems to fit */
-    hFilterField:X            = iCurrentPos.
-    hFilterField:WIDTH-PIXELS = iWidth.
-    iCurrentPos               = iCurrentPos + iWidth.
-    hFilterField:VISIBLE      = phBrowse:VISIBLE. /* take over the visibility of the browse */
+    ASSIGN
+      hFilterField:WIDTH-PIXELS = 1
+      hFilterField:X            = iCurrentPos
+      hFilterField:Y            = iFilterY
+      hFilterField:WIDTH-PIXELS = iWidth
+      iCurrentPos               = iCurrentPos + iWidth
+      hFilterField:VISIBLE      = phBrowse:VISIBLE /* take over the visibility of the browse */
+      .
   END.
   PUBLISH "DD:Timer" ("stop", "resizeFilterFields:#Field").
 
@@ -2989,7 +3056,7 @@ PROCEDURE resizeFilterFields :
   IF VALID-HANDLE(phLeadButton) THEN
     ASSIGN
       phLeadButton:X = phBrowse:X
-      phLeadButton:Y = phBrowse:Y - 23.
+      phLeadButton:Y = iFilterY.
 
   {&timerStop}
 
@@ -3599,6 +3666,7 @@ PROCEDURE updateFields :
   DEFINE INPUT PARAMETER pcTableName   AS CHARACTER   NO-UNDO.
   DEFINE INPUT-OUTPUT PARAMETER TABLE FOR ttField.
 
+  DEFINE VARIABLE cDbSection         AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cCustomFormat      AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cSelectedFields    AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cFieldOrder        AS CHARACTER   NO-UNDO.
@@ -3613,12 +3681,14 @@ PROCEDURE updateFields :
   {&timerStart}
   PUBLISH "debugInfo" (1, SUBSTITUTE("Update field definitions for &1.&2", pcDatabase, pcTableName)).
 
+  cDbSection = SUBSTITUTE("DB:&1", pcDatabase).
+
   /* Get list of all previously selected fields */
-  cSelectedFields = getRegistry(SUBSTITUTE("DB:&1",pcDatabase), SUBSTITUTE("&1:fields",pcTableName)).
+  cSelectedFields = getRegistry(cDbSection, SUBSTITUTE("&1:fields",pcTableName)).
   IF cSelectedFields = ? THEN cSelectedFields = '!RECID,!ROWID,*'.
 
   /* Get field ordering */
-  cFieldOrder = getRegistry(SUBSTITUTE('DB:&1',pcDatabase), SUBSTITUTE('&1:fieldOrder',pcTableName)).
+  cFieldOrder = getRegistry(cDbSection, SUBSTITUTE('&1:fieldOrder',pcTableName)).
 
   /* RECID and ROWID at the end? */
   IF cFieldOrder <> ? THEN
@@ -3650,7 +3720,7 @@ PROCEDURE updateFields :
     PUBLISH "DD:Timer" ("stop", 'customFormat').
 
     /* Restore changed field format. */
-    cCustomFormat = getRegistry(SUBSTITUTE("DB:&1",pcDatabase), SUBSTITUTE("&1.&2:format",pcTableName,bField.cFieldName) ).
+    cCustomFormat = getRegistry(cDbSection, SUBSTITUTE("&1.&2:format",pcTableName,bField.cFieldName) ).
     IF cCustomFormat <> ? THEN bField.cFormat = cCustomFormat.
 
     /* Restore changed field order. */
@@ -4701,6 +4771,9 @@ FUNCTION getUserName RETURNS CHARACTER
 
   {&startTimer}
 
+  /* Cached the value in a global var */
+  IF gcUserName <> "" THEN RETURN gcUserName.
+
   /* Otherwise determine the value */
   SET-SIZE(mUserId) = 256.
   intSize = 255.
@@ -4711,13 +4784,13 @@ FUNCTION getUserName RETURNS CHARACTER
     RUN GetUserNameW(INPUT mUserId, INPUT-OUTPUT intSize, OUTPUT intResult).
     FIX-CODEPAGE(cUserName) = "UTF-8".
     COPY-LOB mUserId FOR (intSize - 1) TO cUserName CONVERT SOURCE CODEPAGE "UTF-16LE".  
-    SET-SIZE(mUserId) = 0.
   END. 
   ELSE 
   DO:
     RUN GetUserNameA(INPUT mUserId, INPUT-OUTPUT intSize, OUTPUT intResult).
     COPY-LOB mUserId FOR (intSize - 1) TO cUserName NO-CONVERT.
   END.
+  SET-SIZE(mUserId) = 0.
 
   IF intResult <> 1 OR cUserName = "" OR cUserName = ? THEN
     cUserName = "default".
@@ -4725,7 +4798,8 @@ FUNCTION getUserName RETURNS CHARACTER
     cUserName = REPLACE(cUserName,".","").
 
   {&_proparse_ prolint-nowarn(overflow)}
-  RETURN STRING(cUserName). /* Function return value. */
+  gcUserName = STRING(cUserName).
+  RETURN gcUserName. /* Function return value. */
 
   {&stopTimer}
 END FUNCTION. /* getUserName */

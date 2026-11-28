@@ -83,6 +83,9 @@ DEFINE VARIABLE gcDatabase                 AS CHARACTER   NO-UNDO.
 DEFINE VARIABLE gcFavouriteTables          AS CHARACTER   NO-UNDO.
 DEFINE VARIABLE gcFieldFilterHandles       AS CHARACTER   NO-UNDO. /* To save Handles to the filter widgets */
 DEFINE VARIABLE gcFieldFilterList          AS CHARACTER   NO-UNDO.
+DEFINE VARIABLE gcGlobalFilterField        AS CHARACTER   NO-UNDO.
+DEFINE VARIABLE gcGlobalFilterValue               AS CHARACTER   NO-UNDO.
+DEFINE VARIABLE gcGlobalFilterTables         AS CHARACTER   NO-UNDO.
 DEFINE VARIABLE gcPreviousValues           AS CHARACTER   NO-UNDO. /* used in DataRowDisplay for row coloring */
 DEFINE VARIABLE gcRecordMode               AS CHARACTER   NO-UNDO.
 DEFINE VARIABLE gcTable                    AS CHARACTER   NO-UNDO.
@@ -96,6 +99,10 @@ DEFINE VARIABLE ghLastIndexFilter          AS HANDLE      NO-UNDO.
 DEFINE VARIABLE ghLockTable                AS HANDLE      NO-UNDO.
 DEFINE VARIABLE ghTableBuffer              AS HANDLE      NO-UNDO.
 DEFINE VARIABLE ghTableQuery               AS HANDLE      NO-UNDO.
+DEFINE VARIABLE ghFieldBuffer              AS HANDLE      NO-UNDO.
+DEFINE VARIABLE ghFieldQuery               AS HANDLE      NO-UNDO.
+DEFINE VARIABLE ghIndexBuffer              AS HANDLE      NO-UNDO.
+DEFINE VARIABLE ghIndexQuery               AS HANDLE      NO-UNDO.
 DEFINE VARIABLE giCurrentPage              AS INTEGER     NO-UNDO. /* 1=fields 2=indexes */
 DEFINE VARIABLE giDataEvenRowColor         AS INTEGER     NO-UNDO EXTENT 2.
 DEFINE VARIABLE giDataOddRowColor          AS INTEGER     NO-UNDO EXTENT 2.
@@ -132,6 +139,20 @@ DEFINE VARIABLE giColorIndexInactiveBG  AS INTEGER NO-UNDO.
 DEFINE VARIABLE giColorFavouriteTableFG AS INTEGER NO-UNDO.
 DEFINE VARIABLE giColorFavouriteTableBG AS INTEGER NO-UNDO.
 DEFINE VARIABLE glUseColorsFavouriteTable AS LOGICAL     NO-UNDO.
+
+/* Cached column metadata for fast row-display coloring & formatting */
+DEFINE TEMP-TABLE ttRowDisplay NO-UNDO
+  FIELD iOrder       AS INTEGER
+  FIELD hColumn      AS HANDLE
+  FIELD hBufferField AS HANDLE
+  FIELD cFieldName   AS CHARACTER
+  FIELD iExtent      AS INTEGER
+  FIELD cFormat      AS CHARACTER
+  FIELD lTimeFormat  AS LOGICAL
+  FIELD lVisible     AS LOGICAL
+  INDEX idxOrder IS PRIMARY iOrder
+  INDEX idxVisible          lVisible iOrder
+  .
 
 /* _UIB-CODE-BLOCK-END */
 &ANALYZE-RESUME
@@ -192,7 +213,7 @@ DEFINE VARIABLE glUseColorsFavouriteTable AS LOGICAL     NO-UNDO.
 &Scoped-Define ENABLED-OBJECTS rctQuery rctEdit btnWhere fiTableFilter ~
 cbDatabaseFilter tgSelAll fiIndexNameFilter fiFlagsFilter fiFieldsFilter ~
 btnClearIndexFilter brTables btnFavourite brFields brIndexes tgDebugMode ~
-fiTableDesc btnClearTableFilter cbFavouriteGroup ficWhere btnTableFilter ~
+fiTableDesc btnClearTableFilter cbFavouriteGroup fiGlobalField fiGlobalValue fiGlobalTables ficWhere btnTableFilter ~
 btnAddFavGroup btnQueries btnView btnTools btnTabTables btnClear ~
 btnClearFieldFilter btnClipboard btnMoveBottom btnMoveDown btnMoveTop ~
 btnMoveUp btnReset btnTabFavourites btnTabFields btnTabIndexes btnNextQuery ~
@@ -200,7 +221,7 @@ btnPrevQuery btnDump btnLoad btnDelete btnResizeVer btnClone btnAdd btnEdit ~
 fiFeedback 
 &Scoped-Define DISPLAYED-OBJECTS fiTableFilter cbDatabaseFilter tgSelAll ~
 fiIndexNameFilter fiFlagsFilter fiFieldsFilter fiTableDesc cbFavouriteGroup ~
-ficWhere fiFeedback 
+fiGlobalField fiGlobalValue fiGlobalTables ficWhere fiFeedback 
 
 /* Custom List Definitions                                              */
 /* List-1,List-2,List-3,List-4,List-5,List-6                            */
@@ -608,6 +629,21 @@ DEFINE VARIABLE fiIndexNameFilter AS CHARACTER FORMAT "X(256)":U INITIAL "Index 
      SIZE-PIXELS 75 BY 21 TOOLTIP "filter indexes on name"
      FGCOLOR 7  NO-UNDO.
 
+DEFINE VARIABLE fiGlobalField AS CHARACTER FORMAT "X(32)":U INITIAL "Field" 
+     VIEW-AS FILL-IN 
+     SIZE-PIXELS 65 BY 21 TOOLTIP "Global filter field name (e.g. company, custnum). Press Enter to apply."
+     FGCOLOR 7 NO-UNDO.
+
+DEFINE VARIABLE fiGlobalValue AS CHARACTER FORMAT "X(32)":U INITIAL "Value" 
+     VIEW-AS FILL-IN 
+     SIZE-PIXELS 55 BY 21 TOOLTIP "Global filter value (applied when table has the specified field). Press Enter to apply."
+     FGCOLOR 7 NO-UNDO.
+
+DEFINE VARIABLE fiGlobalTables AS CHARACTER FORMAT "X(256)":U INITIAL "Tables (*)" 
+     VIEW-AS FILL-IN 
+     SIZE-PIXELS 95 BY 21 TOOLTIP "Tables for global filter (e.g. order*,customer or *,!temp*). Empty or * = all tables. Press Enter to apply."
+     FGCOLOR 7 NO-UNDO.
+
 DEFINE VARIABLE fiTableDesc AS CHARACTER FORMAT "X(256)":U 
      VIEW-AS FILL-IN 
      SIZE-PIXELS 188 BY 21 NO-UNDO.
@@ -696,6 +732,14 @@ DEFINE BUTTON btnDict
 DEFINE BUTTON btnDict-txt  NO-FOCUS FLAT-BUTTON
      LABEL "Data &Dictionary" 
      SIZE-PIXELS 100 BY 30 TOOLTIP "start the Data Dictionary #(CTRL-SHIFT-D)".
+
+DEFINE BUTTON btnSchemaTools 
+     LABEL "Sch" 
+     SIZE-PIXELS 30 BY 30 TOOLTIP "Incremental .df & Local DB Refresh Tools".
+
+DEFINE BUTTON btnSchemaTools-txt  NO-FOCUS FLAT-BUTTON
+     LABEL "&Schema Tools" 
+     SIZE-PIXELS 100 BY 30 TOOLTIP "Incremental .df & Local DB Refresh Tools".
 
 DEFINE BUTTON btnEditor 
      LABEL "&Ed" 
@@ -847,7 +891,10 @@ DEFINE FRAME frMain
      fiTableDesc AT Y 236 X 57 NO-LABEL
      btnClearTableFilter AT Y 3 X 237
      cbFavouriteGroup AT Y 236 X 75 COLON-ALIGNED NO-LABEL
-     ficWhere AT Y 266 X 80 NO-LABEL
+     fiGlobalField AT Y 266 X 80 NO-LABEL
+     fiGlobalValue AT Y 266 X 147 NO-LABEL
+     fiGlobalTables AT Y 266 X 204 NO-LABEL
+     ficWhere AT Y 266 X 301 NO-LABEL
      fiWarning AT Y 520 X 480 COLON-ALIGNED NO-LABEL
      btnTableFilter AT Y 3 X 257
      btnAddFavGroup AT Y 236 X 248
@@ -921,11 +968,13 @@ DEFINE FRAME frSettings
      btnEditor AT Y 280 X 1
      btnHelp AT Y 315 X 1
      btnAbout AT Y 350 X 1
+     btnSchemaTools AT Y 385 X 1
      btnExpand AT Y 485 X 1
      btnExpand-txt AT Y 485 X 35
      btnEditor-txt AT Y 280 X 37
      btnQueryTester-txt AT Y 210 X 37
      btnAbout-txt AT Y 350 X 37
+     btnSchemaTools-txt AT Y 385 X 37
      btnConnections-txt AT Y 245 X 37
      btnDataAdmin-txt AT Y 140 X 37
      btnDataDigger-txt AT Y 35 X 37
@@ -1083,6 +1132,11 @@ ASSIGN
    ALIGN-L                                                              */
 ASSIGN 
        fiTableDesc:READ-ONLY IN FRAME frMain        = TRUE.
+
+ASSIGN
+       fiGlobalField:PRIVATE-DATA IN FRAME frMain      = "Field"
+       fiGlobalValue:PRIVATE-DATA IN FRAME frMain       = "Value"
+       fiGlobalTables:PRIVATE-DATA IN FRAME frMain = "Tables (*)".
 
 /* SETTINGS FOR FILL-IN fiTableFilter IN FRAME frMain
    ALIGN-L                                                              */
@@ -2531,6 +2585,18 @@ END.
 &ANALYZE-RESUME
 
 
+&Scoped-define SELF-NAME btnSchemaTools
+&ANALYZE-SUSPEND _UIB-CODE-BLOCK _CONTROL btnSchemaTools wDataDigger
+ON CHOOSE OF btnSchemaTools IN FRAME frSettings /* Sch */
+OR "CHOOSE" OF btnSchemaTools-txt
+DO:
+  RUN VALUE(getProgramDir() + "wSchemaTools.w").
+END.
+
+/* _UIB-CODE-BLOCK-END */
+&ANALYZE-RESUME
+
+
 &Scoped-define SELF-NAME btnDataDigger
 &ANALYZE-SUSPEND _UIB-CODE-BLOCK _CONTROL btnDataDigger wDataDigger
 ON CHOOSE OF btnDataDigger IN FRAME frSettings /* DD */
@@ -3504,30 +3570,140 @@ END.
 ON RETURN OF fiTableFilter IN FRAME frMain
 , cbDatabaseFilter, brTables
 DO:
-
-  /* If we don't use the timer on metaschema either filter or view */
-  IF LOGICAL(getRegistry('DataDigger','AutoFilterTables')) = NO THEN 
-  DO:
-    IF SELF:NAME = 'brTables' THEN 
-      APPLY 'CHOOSE' TO btnViewData.
-    ELSE
-      RUN filterTables.
-  END.
-
+  /* Open selected table on Enter in brTables; filter tables on Enter in fiTableFilter / cbDatabaseFilter */
+  IF SELF:NAME = 'brTables' THEN 
+    APPLY 'CHOOSE' TO btnViewData.
   ELSE
-  DO:
-    /* If the timer is running, then try to open the query on this table
-     * If the timer is NOT running, user will use RETURN to filter the
-     * table browse, since it is not done automatically
-     */
-    IF glUseTimer = TRUE THEN
-      APPLY 'CHOOSE' TO btnViewData.
-    ELSE
-      RUN filterTables.
-  END.
+    RUN filterTables.
 
   RETURN NO-APPLY.
 END.
+
+/* _UIB-CODE-BLOCK-END */
+&ANALYZE-RESUME
+
+
+&ANALYZE-SUSPEND _UIB-CODE-BLOCK _CONTROL fiGlobalField wDataDigger
+ON ENTRY OF fiGlobalField IN FRAME frMain
+DO:
+  IF SELF:SCREEN-VALUE = SELF:PRIVATE-DATA THEN
+    ASSIGN
+      SELF:SCREEN-VALUE = ""
+      SELF:FGCOLOR      = ?.
+END.
+
+ON LEAVE OF fiGlobalField IN FRAME frMain
+DO:
+  DEFINE VARIABLE cVal AS CHARACTER NO-UNDO.
+  cVal = TRIM(SELF:SCREEN-VALUE).
+  IF cVal = "" OR cVal = SELF:PRIVATE-DATA THEN
+  DO:
+    ASSIGN
+      gcGlobalFilterField = ""
+      SELF:SCREEN-VALUE   = SELF:PRIVATE-DATA
+      SELF:FGCOLOR        = 7.
+    setRegistry("DataDigger", "GlobalFilterField", ?).
+  END.
+  ELSE
+  DO:
+    ASSIGN
+      gcGlobalFilterField = cVal
+      SELF:FGCOLOR        = ?.
+    setRegistry("DataDigger", "GlobalFilterField", gcGlobalFilterField).
+  END.
+END.
+
+ON RETURN OF fiGlobalField IN FRAME frMain
+DO:
+  APPLY "LEAVE" TO SELF.
+  IF gcTable <> "" THEN RUN reopenDataBrowse.
+  RETURN NO-APPLY.
+END.
+
+/* _UIB-CODE-BLOCK-END */
+&ANALYZE-RESUME
+
+
+&ANALYZE-SUSPEND _UIB-CODE-BLOCK _CONTROL fiGlobalValue wDataDigger
+ON ENTRY OF fiGlobalValue IN FRAME frMain
+DO:
+  IF SELF:SCREEN-VALUE = SELF:PRIVATE-DATA THEN
+    ASSIGN
+      SELF:SCREEN-VALUE = ""
+      SELF:FGCOLOR      = ?.
+END.
+
+ON LEAVE OF fiGlobalValue IN FRAME frMain
+DO:
+  DEFINE VARIABLE cVal AS CHARACTER NO-UNDO.
+  cVal = TRIM(SELF:SCREEN-VALUE).
+  IF cVal = "" OR cVal = SELF:PRIVATE-DATA THEN
+  DO:
+    ASSIGN
+      gcGlobalFilterValue      = ""
+      SELF:SCREEN-VALUE = SELF:PRIVATE-DATA
+      SELF:FGCOLOR      = 7.
+    setRegistry("DataDigger", "GlobalFilterValue", ?).
+  END.
+  ELSE
+  DO:
+    ASSIGN
+      gcGlobalFilterValue = cVal
+      SELF:FGCOLOR = ?.
+    setRegistry("DataDigger", "GlobalFilterValue", gcGlobalFilterValue).
+  END.
+END.
+
+ON RETURN OF fiGlobalValue IN FRAME frMain
+DO:
+  APPLY "LEAVE" TO SELF.
+  IF gcTable <> "" THEN RUN reopenDataBrowse.
+  RETURN NO-APPLY.
+END.
+
+/* _UIB-CODE-BLOCK-END */
+&ANALYZE-RESUME
+
+
+&ANALYZE-SUSPEND _UIB-CODE-BLOCK _CONTROL fiGlobalTables wDataDigger
+ON ENTRY OF fiGlobalTables IN FRAME frMain
+DO:
+  IF SELF:SCREEN-VALUE = SELF:PRIVATE-DATA THEN
+    ASSIGN
+      SELF:SCREEN-VALUE = ""
+      SELF:FGCOLOR      = ?.
+END.
+
+ON LEAVE OF fiGlobalTables IN FRAME frMain
+DO:
+  DEFINE VARIABLE cVal AS CHARACTER NO-UNDO.
+  cVal = TRIM(SELF:SCREEN-VALUE).
+  IF cVal = "" OR cVal = "*" OR cVal = SELF:PRIVATE-DATA THEN
+  DO:
+    ASSIGN
+      gcGlobalFilterTables = ""
+      SELF:SCREEN-VALUE  = SELF:PRIVATE-DATA
+      SELF:FGCOLOR       = 7.
+    setRegistry("DataDigger", "GlobalFilterTables", ?).
+  END.
+  ELSE
+  DO:
+    ASSIGN
+      gcGlobalFilterTables = cVal
+      SELF:FGCOLOR       = ?.
+    setRegistry("DataDigger", "GlobalFilterTables", gcGlobalFilterTables).
+  END.
+END.
+
+ON RETURN OF fiGlobalTables IN FRAME frMain
+DO:
+  APPLY "LEAVE" TO SELF.
+  IF gcTable <> "" THEN RUN reopenDataBrowse.
+  RETURN NO-APPLY.
+END.
+
+/* _UIB-CODE-BLOCK-END */
+&ANALYZE-RESUME
 
 /* _UIB-CODE-BLOCK-END */
 &ANALYZE-RESUME
@@ -3562,11 +3738,11 @@ DO:
     setRegistry("DataDigger", "Database", cSetting ).
   END.
 
-  /* Start timer? */
+  /* Start timer? (fiTableFilter only filters on Enter) */
   IF LOGICAL(getRegistry('DataDigger','AutoFilterTables')) = YES THEN 
   DO:
     /* Schedule the correct timer */
-    IF LOOKUP(SELF:NAME,"fiTableFilter,cbDatabaseFilter") > 0 THEN
+    IF SELF:NAME = "cbDatabaseFilter" THEN
       RUN setTimer("timedTableFilter", 300).
     ELSE
     IF LOOKUP(SELF:NAME,"fiIndexNameFilter,fiFlagsFilter,fiFieldsFilter") > 0 THEN
@@ -5674,10 +5850,13 @@ PROCEDURE dataRowDisplay :
 
   DEFINE BUFFER bColumn     FOR ttColumn.
   DEFINE BUFFER bField      FOR ttField.
-  DEFINE BUFFER bfQuerySort FOR ttQuerySort.
+  DEFINE BUFFER bfQuerySort   FOR ttQuerySort.
+  DEFINE BUFFER bRowDisplay   FOR ttRowDisplay.
 
   DEFINE VARIABLE cFieldValue    AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cCurrentValues AS CHARACTER   NO-UNDO.
+  DEFINE VARIABLE iFgColor       AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iBgColor       AS INTEGER     NO-UNDO.
 
   /* Set row coloring based on sorts */
   IF TEMP-TABLE bfQuerySort:HAS-RECORDS THEN
@@ -5702,38 +5881,39 @@ PROCEDURE dataRowDisplay :
       glUseEvenRowColorSet = NOT glUseEvenRowColorSet
       gcPreviousValues = cCurrentValues.
 
+  ASSIGN
+    iFgColor = (IF glUseEvenRowColorSet THEN giDataEvenRowColor[1] ELSE giDataOddRowColor[1])
+    iBgColor = (IF glUseEvenRowColorSet THEN giDataEvenRowColor[2] ELSE giDataOddRowColor[2])
+    .
+
   #Column:
-  FOR EACH bColumn, bField WHERE bField.cFieldName = bColumn.cFieldName:
-    IF NOT VALID-HANDLE(bColumn.hColumn) THEN NEXT #Column.
+  FOR EACH bRowDisplay WHERE bRowDisplay.lVisible = TRUE:
+    IF NOT VALID-HANDLE(bRowDisplay.hColumn) THEN NEXT #Column.
 
     /* Set colors */
-    bColumn.hColumn:FGCOLOR = (IF glUseEvenRowColorSet THEN giDataEvenRowColor[1] ELSE giDataOddRowColor[1]).
-    bColumn.hColumn:BGCOLOR = (IF glUseEvenRowColorSet THEN giDataEvenRowColor[2] ELSE giDataOddRowColor[2]).
+    bRowDisplay.hColumn:FGCOLOR = iFgColor.
+    bRowDisplay.hColumn:BGCOLOR = iBgColor.
 
-    /* Set font/value for RECID field */
-    IF bColumn.cFieldName = "RECID" THEN
+    /* Set value for RECID field */
+    IF bRowDisplay.cFieldName = "RECID" THEN
     DO:
-      bColumn.hColumn:FONT = giFixedFont.
       {&_proparse_ prolint-nowarn(recidkeyword)}
-      bColumn.hColumn:SCREEN-VALUE = STRING( phBrowseBuffer:RECID, "zzzzzzzzzzz9" ).
+      bRowDisplay.hColumn:SCREEN-VALUE = STRING( phBrowseBuffer:RECID, "zzzzzzzzzzz9" ).
     END.
-
-    /* Set font/value for ROWID field */
-    IF bColumn.cFieldName = "ROWID" THEN
+    /* Set value for ROWID field */
+    ELSE IF bRowDisplay.cFieldName = "ROWID" THEN
     DO:
-      bColumn.hColumn:FONT = giFixedFont.
-      bColumn.hColumn:SCREEN-VALUE = STRING(phBrowseBuffer:ROWID, "x(30)").
+      bRowDisplay.hColumn:SCREEN-VALUE = STRING(phBrowseBuffer:ROWID, "x(30)").
     END.
-
     /* Set value for TIME field */
-    IF bField.cFormat BEGINS "HH:MM" THEN
+    ELSE IF bRowDisplay.lTimeFormat THEN
     DO:
       /* Try to format in time format */
-      bColumn.hColumn:SCREEN-VALUE = STRING(INTEGER(phBrowseBuffer:BUFFER-FIELD(bColumn.cFieldName):BUFFER-VALUE(bColumn.iExtent)), bField.cFormat) NO-ERROR.
+      bRowDisplay.hColumn:SCREEN-VALUE = STRING(INTEGER(bRowDisplay.hBufferField:BUFFER-VALUE(bRowDisplay.iExtent)), bRowDisplay.cFormat) NO-ERROR.
 
       /* If you type a crappy time format like HH:MAM:SS just ignore it */
       IF ERROR-STATUS:ERROR THEN
-        bColumn.hColumn:SCREEN-VALUE = STRING(phBrowseBuffer:BUFFER-FIELD(bColumn.cFieldName):BUFFER-VALUE(bColumn.iExtent)).
+        bRowDisplay.hColumn:SCREEN-VALUE = STRING(bRowDisplay.hBufferField:BUFFER-VALUE(bRowDisplay.iExtent)).
     END.
   END.
 
@@ -5810,7 +5990,8 @@ PROCEDURE dataScrollNotify :
    * progress will 'select' it, wich looks weird, so we need to normalize it
    */
   FOR EACH bColumn BY bColumn.iColumnNr:
-    IF VALID-HANDLE(bColumn.hFilter) THEN RUN FilterFieldLeave(bColumn.hFilter,NO).
+    IF VALID-HANDLE(bColumn.hFilter) AND bColumn.hFilter:VISIBLE THEN
+      RUN FilterFieldLeave(bColumn.hFilter,NO).
   END.
 
   RUN showScrollBars(FRAME {&FRAME-NAME}:HANDLE, NO, NO).
@@ -6183,13 +6364,13 @@ PROCEDURE enable_UI :
 ------------------------------------------------------------------------------*/
   RUN control_load.
   DISPLAY fiTableFilter cbDatabaseFilter tgSelAll fiIndexNameFilter 
-          fiFlagsFilter fiFieldsFilter fiTableDesc cbFavouriteGroup ficWhere 
+          fiFlagsFilter fiFieldsFilter fiTableDesc cbFavouriteGroup fiGlobalField fiGlobalValue fiGlobalTables ficWhere 
           fiFeedback 
       WITH FRAME frMain IN WINDOW wDataDigger.
   ENABLE rctQuery rctEdit btnWhere fiTableFilter cbDatabaseFilter tgSelAll 
          fiIndexNameFilter fiFlagsFilter fiFieldsFilter btnClearIndexFilter 
          brTables btnFavourite brFields brIndexes tgDebugMode fiTableDesc 
-         btnClearTableFilter cbFavouriteGroup ficWhere btnTableFilter 
+         btnClearTableFilter cbFavouriteGroup fiGlobalField fiGlobalValue fiGlobalTables ficWhere btnTableFilter 
          btnAddFavGroup btnQueries btnView btnTools btnTabTables btnClear 
          btnClearFieldFilter btnClipboard btnMoveBottom btnMoveDown btnMoveTop 
          btnMoveUp btnReset btnTabFavourites btnTabFields btnTabIndexes 
@@ -6458,8 +6639,16 @@ PROCEDURE endResize :
         btnPrevQuery:Y = btnClipboard:Y
         btnNextQuery:Y = btnClipboard:Y
 
+        /* Global filter controls */
+        fiGlobalField:X = btnNextQuery:X + btnNextQuery:WIDTH-PIXELS + 2
+        fiGlobalField:Y = btnClipboard:Y + 1
+        fiGlobalValue:X = fiGlobalField:X + fiGlobalField:WIDTH-PIXELS + 2
+        fiGlobalValue:Y = btnClipboard:Y + 1
+        fiGlobalTables:X = fiGlobalValue:X + fiGlobalValue:WIDTH-PIXELS + 2
+        fiGlobalTables:Y = btnClipboard:Y + 1
+
         /* And align editor to the left of button btnViewData */
-        ficWhere:X = btnNextQuery:X + btnNextQuery:WIDTH-PIXELS + 2
+        ficWhere:X = fiGlobalTables:X + fiGlobalTables:WIDTH-PIXELS + 2
         ficWhere:WIDTH-PIXELS = btnWhere:X - ficWhere:X - 2
         ficWhere:Y = btnClipboard:Y + 1
 
@@ -6872,6 +7061,12 @@ PROCEDURE getDataQuery :
   DEFINE VARIABLE cAndWhere AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cDatabase AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cFilter   AS CHARACTER   NO-UNDO.
+  DEFINE VARIABLE cGlobalExpr AS CHARACTER   NO-UNDO.
+  DEFINE VARIABLE cGlobalItem AS CHARACTER   NO-UNDO.
+  DEFINE VARIABLE iGlobalIdx   AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iGlobalCount AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE iGlobalNum   AS INTEGER     NO-UNDO.
+  DEFINE VARIABLE dGlobalDec  AS DECIMAL     NO-UNDO.
   DEFINE VARIABLE cNewWhere AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cSort     AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cTable    AS CHARACTER   NO-UNDO.
@@ -6881,9 +7076,62 @@ PROCEDURE getDataQuery :
   DEFINE VARIABLE iWord     AS INTEGER     NO-UNDO.
   DEFINE VARIABLE lUseIndex AS LOGICAL     NO-UNDO.
 
+  DEFINE BUFFER bGlobalField FOR ttField.
+
   cDatabase = gcDatabase.
   cTable    = gcTable.
   RUN getFilterQuery(OUTPUT cFilter).
+
+  /* Apply global filter if set and table matches GlobalFilterTables (if specified) and has the configured non-extent field */
+  IF gcGlobalFilterField <> "" AND gcGlobalFilterField <> ?
+    AND gcGlobalFilterValue <> "" AND gcGlobalFilterValue <> ?
+    AND (gcGlobalFilterTables = "" OR gcGlobalFilterTables = "*" OR CAN-DO(gcGlobalFilterTables, cTable)) THEN
+  DO:
+    FIND bGlobalField WHERE bGlobalField.cFieldName = gcGlobalFilterField AND bGlobalField.iExtent = 0 NO-ERROR.
+    IF AVAILABLE bGlobalField THEN
+    DO:
+      cGlobalExpr = "".
+      DO iGlobalIdx = 1 TO NUM-ENTRIES(gcGlobalFilterValue):
+        cGlobalItem = TRIM(ENTRY(iGlobalIdx, gcGlobalFilterValue)).
+        IF cGlobalItem = "" THEN NEXT.
+
+        IF bGlobalField.cDataType = "CHARACTER" THEN
+          ASSIGN
+            iGlobalCount = iGlobalCount + 1
+            cGlobalExpr  = cGlobalExpr + (IF cGlobalExpr = "" THEN "" ELSE " OR ")
+                       + SUBSTITUTE("&1.&2.&3 = &4", cDatabase, cTable, bGlobalField.cFieldName, QUOTER(cGlobalItem)).
+        ELSE IF bGlobalField.cDataType BEGINS "INT" THEN
+        DO:
+          iGlobalNum = INTEGER(cGlobalItem) NO-ERROR.
+          IF NOT ERROR-STATUS:ERROR AND iGlobalNum <> ? THEN
+            ASSIGN
+              iGlobalCount = iGlobalCount + 1
+              cGlobalExpr  = cGlobalExpr + (IF cGlobalExpr = "" THEN "" ELSE " OR ")
+                         + SUBSTITUTE("&1.&2.&3 = &4", cDatabase, cTable, bGlobalField.cFieldName, iGlobalNum).
+        END.
+        ELSE IF bGlobalField.cDataType = "DECIMAL" THEN
+        DO:
+          dGlobalDec = DECIMAL(cGlobalItem) NO-ERROR.
+          IF NOT ERROR-STATUS:ERROR AND dGlobalDec <> ? THEN
+            ASSIGN
+              iGlobalCount = iGlobalCount + 1
+              cGlobalExpr  = cGlobalExpr + (IF cGlobalExpr = "" THEN "" ELSE " OR ")
+                         + SUBSTITUTE("&1.&2.&3 = &4", cDatabase, cTable, bGlobalField.cFieldName, dGlobalDec).
+        END.
+        ELSE IF bGlobalField.cDataType = "LOGICAL" AND LOOKUP(cGlobalItem, "yes,no,true,false") > 0 THEN
+          ASSIGN
+            iGlobalCount = iGlobalCount + 1
+            cGlobalExpr  = cGlobalExpr + (IF cGlobalExpr = "" THEN "" ELSE " OR ")
+                       + SUBSTITUTE("&1.&2.&3 = &4", cDatabase, cTable, bGlobalField.cFieldName, cGlobalItem).
+      END.
+
+      IF cGlobalExpr <> "" THEN
+      DO:
+        IF iGlobalCount > 1 THEN cGlobalExpr = "(" + cGlobalExpr + ")".
+        cFilter = (IF cFilter <> "" THEN cGlobalExpr + " AND " + cFilter ELSE cGlobalExpr).
+      END.
+    END.
+  END.
 
   /* Get query from editor */
   cWhere = TRIM(pcWhere).
@@ -8079,7 +8327,7 @@ PROCEDURE initUI :
   /* FRAME frMain */
   DISPLAY
     fiIndexNameFilter fiFlagsFilter fiFieldsFilter tgSelAll fiTableFilter
-    cbDatabaseFilter fiTableDesc ficWhere fiFeedback
+    cbDatabaseFilter fiTableDesc fiGlobalField fiGlobalValue fiGlobalTables ficWhere fiFeedback
     WITH FRAME frMain IN WINDOW wDataDigger.
 
   ENABLE
@@ -8090,7 +8338,7 @@ PROCEDURE initUI :
     btnMoveTop btnMoveUp btnReset btnMoveDown btnMoveBottom /* field move */
     fiTableFilter cbDatabaseFilter btnClearTableFilter btnTableFilter /* top of table browse */
     btnTabTables btnTabFavourites brTables fiTableDesc btnFavourite /* table browse + tabs */
-    btnPrevQuery btnNextQuery ficWhere btnWhere btnClear btnQueries btnClipboard /* query */
+    btnPrevQuery btnNextQuery fiGlobalField fiGlobalValue fiGlobalTables ficWhere btnWhere btnClear btnQueries btnClipboard /* query */
     btnTools btnTabFields btnTabIndexes btnResizeVer btnClone
     btnDump btnView btnAdd btnEdit fiFeedback
     WITH FRAME frMain IN WINDOW wDataDigger.
@@ -8184,6 +8432,43 @@ PROCEDURE initVisuals :
     ficWhere:FONT = giFixedFont.
     fiTableFilter:TOOLTIP = fiTableFilter:TOOLTIP + "~n~n(CTRL-ENTER) execute".
 
+    /* Restore Global filter field, value, and table list */
+    gcGlobalFilterField = getRegistry("DataDigger", "GlobalFilterField").
+    IF gcGlobalFilterField <> ? AND TRIM(gcGlobalFilterField) <> "" THEN
+      ASSIGN
+        gcGlobalFilterField        = TRIM(gcGlobalFilterField)
+        fiGlobalField:SCREEN-VALUE = gcGlobalFilterField
+        fiGlobalField:FGCOLOR      = ?.
+    ELSE
+      ASSIGN
+        gcGlobalFilterField        = ""
+        fiGlobalField:SCREEN-VALUE = fiGlobalField:PRIVATE-DATA
+        fiGlobalField:FGCOLOR      = 7.
+
+    gcGlobalFilterValue = getRegistry("DataDigger", "GlobalFilterValue").
+    IF gcGlobalFilterValue <> ? AND TRIM(gcGlobalFilterValue) <> "" THEN
+      ASSIGN
+        gcGlobalFilterValue              = TRIM(gcGlobalFilterValue)
+        fiGlobalValue:SCREEN-VALUE = gcGlobalFilterValue
+        fiGlobalValue:FGCOLOR      = ?.
+    ELSE
+      ASSIGN
+        gcGlobalFilterValue              = ""
+        fiGlobalValue:SCREEN-VALUE = fiGlobalValue:PRIVATE-DATA
+        fiGlobalValue:FGCOLOR      = 7.
+
+    gcGlobalFilterTables = getRegistry("DataDigger", "GlobalFilterTables").
+    IF gcGlobalFilterTables <> ? AND TRIM(gcGlobalFilterTables) <> "" AND TRIM(gcGlobalFilterTables) <> "*" THEN
+      ASSIGN
+        gcGlobalFilterTables              = TRIM(gcGlobalFilterTables)
+        fiGlobalTables:SCREEN-VALUE = gcGlobalFilterTables
+        fiGlobalTables:FGCOLOR      = ?.
+    ELSE
+      ASSIGN
+        gcGlobalFilterTables              = ""
+        fiGlobalTables:SCREEN-VALUE = fiGlobalTables:PRIVATE-DATA
+        fiGlobalTables:FGCOLOR      = 7.
+
     /* Additional tooltips */
     ficWhere     :TOOLTIP = ficWhere:TOOLTIP + "~n~n(CTRL-ENTER) execute".
     brFields     :TOOLTIP = "fields of selected table" + "~n~n(RIGHT-CLICK) insert field+value".
@@ -8221,6 +8506,7 @@ PROCEDURE initVisuals :
       btnQueryTester:LOAD-IMAGE   (getImagePath("QTester.gif")).
       btnDataAdmin:LOAD-IMAGE     (getImagePath("Administration.gif")).
       btnAbout:LOAD-IMAGE         (getImagePath("About.gif")).
+      btnSchemaTools:LOAD-IMAGE   (getImagePath("Dump.gif")).
       btnResizeVer:LOAD-IMAGE     (getImagePath("ResizeVer.gif")).
       btnDataDigger:LOAD-IMAGE    (getImagePath("DataDigger24x24.gif")).
       btnHelp:LOAD-IMAGE          (getImagePath("Help.gif")).
@@ -8236,6 +8522,7 @@ PROCEDURE initVisuals :
       btnQueryTester-txt:FONT = giDefaultFont.
       btnDataAdmin-txt:FONT   = giDefaultFont.
       btnAbout-txt:FONT       = giDefaultFont.
+      btnSchemaTools-txt:FONT = giDefaultFont.
       btnDataDigger-txt:FONT  = giDefaultFont.
       btnHelp-txt:FONT        = giDefaultFont.
 
@@ -9175,6 +9462,7 @@ PROCEDURE reopenDataBrowse-create :
       DO:
         bColumn.hColumn = ghDataBrowse:ADD-CALC-COLUMN(bField.cDataType, bField.cFormat, "", bColumn.cFullName).
         bColumn.hColumn:NAME      = bColumn.cFieldName.
+        bColumn.hColumn:FONT      = giFixedFont.
         bColumn.hColumn:VISIBLE   = bField.lShow.
         bColumn.hColumn:READ-ONLY = TRUE.
         bColumn.hColumn:LABEL     = getColumnLabel(BUFFER bColumn:HANDLE).
@@ -9414,6 +9702,31 @@ PROCEDURE reopenDataBrowse-create :
     bColumn.hColumn:WIDTH-PIXELS = iColumnWidth.
   END.
 
+  /* Build row-display cache once per browse creation */
+  EMPTY TEMP-TABLE ttRowDisplay.
+  iColumn = 0.
+  FOR EACH bColumn WHERE VALID-HANDLE(bColumn.hColumn):
+    iColumn = iColumn + 1.
+    CREATE ttRowDisplay.
+    ASSIGN
+      ttRowDisplay.iOrder     = iColumn
+      ttRowDisplay.hColumn    = bColumn.hColumn
+      ttRowDisplay.cFieldName = bColumn.cFieldName
+      ttRowDisplay.iExtent    = bColumn.iExtent
+      ttRowDisplay.lVisible   = bColumn.hColumn:VISIBLE
+      .
+    IF bColumn.cFieldName <> "RECID" AND bColumn.cFieldName <> "ROWID" THEN
+    DO:
+      FIND bField WHERE bField.cFieldName = bColumn.cFieldName NO-ERROR.
+      IF AVAILABLE bField AND bField.cFormat BEGINS "HH:MM" THEN
+        ASSIGN
+          ttRowDisplay.lTimeFormat  = TRUE
+          ttRowDisplay.cFormat      = bField.cFormat
+          ttRowDisplay.hBufferField = ghDataBuffer:BUFFER-FIELD(bColumn.cFieldName)
+          .
+    END.
+  END.
+
   /* Activate buttons */
   setUpdatePanel("no-record").
   RUN showNumSelected.
@@ -9461,8 +9774,6 @@ PROCEDURE reopenFieldBrowse :
   DEFINE VARIABLE cOldSort         AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cOperator        AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cQuery           AS CHARACTER   NO-UNDO.
-  DEFINE VARIABLE hBuffer          AS HANDLE      NO-UNDO.
-  DEFINE VARIABLE hQuery           AS HANDLE      NO-UNDO.
   DEFINE VARIABLE lAscending       AS LOGICAL     NO-UNDO.
   DEFINE VARIABLE lFieldsFound     AS LOGICAL     NO-UNDO.
   DEFINE VARIABLE rCurrentRecord   AS ROWID       NO-UNDO.
@@ -9518,10 +9829,13 @@ PROCEDURE reopenFieldBrowse :
     /* Close open query */
     IF VALID-HANDLE(brFields:QUERY) THEN brFields:QUERY:QUERY-CLOSE().
 
-    /* Build the query */
-    CREATE QUERY hQuery.
-    CREATE BUFFER hBuffer FOR TABLE 'ttField'.
-    hQuery:SET-BUFFERS(hBuffer).
+    /* Build or reuse the query */
+    IF NOT VALID-HANDLE(ghFieldQuery) THEN
+    DO:
+      CREATE QUERY ghFieldQuery.
+      CREATE BUFFER ghFieldBuffer FOR TABLE 'ttField'.
+      ghFieldQuery:SET-BUFFERS(ghFieldBuffer).
+    END.
 
     /* Initially hide red line around browse */
     rcFieldFilter:visible = FALSE.
@@ -9565,20 +9879,20 @@ PROCEDURE reopenFieldBrowse :
 
     cQuery = SUBSTITUTE("&1 by &2 &3", cQuery, cNewSort, STRING(lAscending,'/descending')).
 
-    hQuery:QUERY-PREPARE(cQuery).
-    hQuery:QUERY-OPEN().
+    ghFieldQuery:QUERY-PREPARE(cQuery).
+    ghFieldQuery:QUERY-OPEN().
 
     /* Attach query to the browse */
-    hQuery:GET-FIRST().
-    lFieldsFound = NOT hQuery:QUERY-OFF-END.
-    brFields:QUERY = hQuery.
+    ghFieldQuery:GET-FIRST().
+    lFieldsFound = NOT ghFieldQuery:QUERY-OFF-END.
+    brFields:QUERY = ghFieldQuery.
 
     /* Jump back to selected row */
-    IF NOT hQuery:QUERY-OFF-END
+    IF NOT ghFieldQuery:QUERY-OFF-END
       AND CAN-FIND(ttField WHERE ROWID(ttField) = rCurrentRecord) THEN
     DO:
       brFields:SET-REPOSITIONED-ROW(iCurrentRow,'CONDITIONAL').
-      hQuery:REPOSITION-TO-ROWID(rCurrentRecord) NO-ERROR.
+      ghFieldQuery:REPOSITION-TO-ROWID(rCurrentRecord) NO-ERROR.
       brFields:SELECT-FOCUSED-ROW().
     END.
 
@@ -9603,9 +9917,7 @@ PROCEDURE reopenIndexBrowse :
   DEFINE INPUT PARAMETER pcSortField  AS CHARACTER   NO-UNDO.
   DEFINE INPUT PARAMETER plAscending  AS LOGICAL     NO-UNDO.
 
-  DEFINE VARIABLE hQuery           AS HANDLE      NO-UNDO.
   DEFINE VARIABLE lAscending       AS LOGICAL     NO-UNDO.
-  DEFINE VARIABLE hBuffer          AS HANDLE      NO-UNDO.
   DEFINE VARIABLE cOldSort         AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cNewSort         AS CHARACTER   NO-UNDO.
   DEFINE VARIABLE cNameFilter      AS CHARACTER   NO-UNDO.
@@ -9662,10 +9974,14 @@ PROCEDURE reopenIndexBrowse :
   IF brIndexes:num-selected-rows > 0 THEN
     rCurrentRecord = brIndexes:query:get-buffer-handle(1):rowid.
 
-  /* Build the query */
-  CREATE QUERY hQuery.
-  CREATE BUFFER hBuffer FOR TABLE 'ttIndex'.
-  hQuery:SET-BUFFERS(hBuffer).
+  /* Close open query and build or reuse the query */
+  IF VALID-HANDLE(brIndexes:QUERY) THEN brIndexes:QUERY:QUERY-CLOSE().
+  IF NOT VALID-HANDLE(ghIndexQuery) THEN
+  DO:
+    CREATE QUERY ghIndexQuery.
+    CREATE BUFFER ghIndexBuffer FOR TABLE 'ttIndex'.
+    ghIndexQuery:SET-BUFFERS(ghIndexBuffer).
+  END.
 
   cQuery = 'for each ttIndex where true'.
   IF cNameFilter   <> "" AND cNameFilter   <> "*" THEN cQuery = SUBSTITUTE("&1 and ttIndex.cIndexName   matches &2", cQuery, QUOTER(cNameFilter  )).
@@ -9673,18 +9989,18 @@ PROCEDURE reopenIndexBrowse :
   IF cFieldsFilter <> "" AND cFieldsFilter <> "*" THEN cQuery = SUBSTITUTE("&1 and ttIndex.cIndexFields matches &2", cQuery, QUOTER(cFieldsFilter)).
   cQuery = SUBSTITUTE("&1 by &2 &3", cQuery, cNewSort, STRING(lAscending,'/descending')).
 
-  hQuery:QUERY-PREPARE(cQuery).
-  hQuery:QUERY-OPEN().
-  hQuery:GET-FIRST().
+  ghIndexQuery:QUERY-PREPARE(cQuery).
+  ghIndexQuery:QUERY-OPEN().
+  ghIndexQuery:GET-FIRST().
 
   /* Attach query to the browse */
-  brIndexes:query IN FRAME {&frame-name} = hQuery.
+  brIndexes:query IN FRAME {&frame-name} = ghIndexQuery.
 
   /* Jump back to selected row */
-  IF NOT hQuery:QUERY-OFF-END
+  IF NOT ghIndexQuery:QUERY-OFF-END
     AND rCurrentRecord <> ? THEN
   DO:
-    hQuery:REPOSITION-TO-ROWID(rCurrentRecord) NO-ERROR.
+    ghIndexQuery:REPOSITION-TO-ROWID(rCurrentRecord) NO-ERROR.
     brIndexes:select-focused-row().
   END.
 
@@ -11181,8 +11497,9 @@ PROCEDURE showField :
   DEFINE INPUT PARAMETER plSelected  AS LOGICAL   NO-UNDO.
   {&timerStart}
 
-  DEFINE BUFFER bColumn FOR ttColumn.
-  DEFINE BUFFER bField  FOR ttField.
+  DEFINE BUFFER bColumn     FOR ttColumn.
+  DEFINE BUFFER bField      FOR ttField.
+  DEFINE BUFFER bRowDisplay FOR ttRowDisplay.
 
   setWindowFreeze(YES).
 
@@ -11202,6 +11519,9 @@ PROCEDURE showField :
       IF VALID-HANDLE(bColumn.hColumn) THEN
       DO:
         bColumn.hColumn:VISIBLE = bField.lShow.
+        FOR EACH bRowDisplay WHERE bRowDisplay.hColumn = bColumn.hColumn:
+          bRowDisplay.lVisible = bField.lShow.
+        END.
         /* run dataScrollNotify(input ghDataBrowse). DBG: is this needed? */
       END.
 

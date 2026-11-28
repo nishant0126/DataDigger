@@ -1,0 +1,14 @@
+{
+  "dbName": "mydb",
+  "stFileName": "mydb.st",
+  "stFile": "",
+  "pfDir": "../pf",
+  "dlcDir": "",
+  "maxIndexesPerFile": 10,
+  "environments": {
+    "dev": "dev.pf",
+    "qa": "qa.pf",
+    "release": "release.pf",
+    "prod": "prod.pf"
+  }
+}

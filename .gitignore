@@ -2,8 +2,10 @@
 .proparse/
 .scannerwork/
 Backup/
+backup/
 BetaDigger/
 Cache/
+cache/
 DB/
 DelimiterFinder/
 Docs/
@@ -21,6 +23,7 @@ target/
 *.chm
 *.wrx
 *.r
+*.log
 debugger.pref
 wDataDigger.wrx
 myDataDigger.p
@@ -35,3 +38,5 @@ empty_schema.df
 
 /results.xml
 /.vs
+database/
+tools/config.json

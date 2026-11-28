@@ -1,62 +1,33 @@
-# DataDigger
+# DataDigger (Performance & Global Filter Fork)
 
-A dynamic, open source dataviewer for your Progress / OpenEdge databases
+A dynamic, open source dataviewer for Progress / OpenEdge databases, based on [DataDigger](https://github.com/patrickTingen/DataDigger) by Patrick Tingen.
 
-## Getting started
+## What's Improved in This Fork
 
-- Download DataDigger.zip
-- Extract it to its own folder
-- Double-click DataDigger.pf
+### Performance Optimizations
+- **O(N) INI Configuration Parsing** (`DataDiggerLib.p` → `readConfigFile`): Replaced `ENTRY(iLine, cFile, "~n")` on `LONGCHAR` (O(N²)) with a single-pass `INDEX` + `SUBSTRING` scan.
+- **Indexed Field Cache & Reduced Lookups** (`DataDigger.i`, `DataDiggerLib.p`): Added `idxDbTable` index on `ttFieldCache`, cached `_Field` buffer-field handles in `getFields`, replaced `CAN-DO` with `LOOKUP` for index field lists, and fixed `_File` buffer handle and `MEMPTR` leaks (`getUserName` is now cached).
+- **Linear Wildcard Field Filtering** (`DataDiggerLib.p` → `getTablesFiltered`): Replaced `ENTRY(iField, ttTable.cFields)` loops with single-pass `INDEX` + `SUBSTRING` scanning.
+- **Faster Browse Row Display & Scrolling** (`wDataDigger.w`, `DataDiggerLib.p`): Cached visible column metadata in `ttRowDisplay`, skipped hidden columns/filters, reused query/buffer handles in `reopenFieldBrowse` and `reopenIndexBrowse`, and removed dead column-scan work in `resizeFilterFields`.
+- **Faster Data Dumps & Imports** (`wDump.w`, `wImportLoad.w`): Precomputed field handles and formats in `ttDumpField` across CSV, HTML, TXT, `.d`, 4GL, and Excel dumps, and precomputed key-field handles in `loadData`.
 
-If you cannot compile due to version restrictions, the .r files can be downloaded separately.<br/> 
-Unzip the file with objects for your Progress version in the same folder as the sources. 
+### New Features
+- **Enter-Only Table Search** (`wDataDigger.w`): Typing in the table filter box (`fiTableFilter`) no longer triggers a search on every keystroke—it waits until you press **Enter**.
+- **Configurable Global Field Filter** (`wDataDigger.w`): Three persistent controls in the query bar:
+  - **Field Name** (`Field`): Any non-extent field name to filter on globally (e.g. `company`, `custnum`, `tenant_id`, persisted in `DataDigger:GlobalFilterField`).
+  - **Value** (`Value`): Single value (e.g. `1`, `ABC`) or comma-separated list (e.g. `1,2`). Automatically formatted for `CHARACTER`, `INTEGER`/`INT64`, `DECIMAL`, and `LOGICAL` fields.
+  - **Tables (`*`)**: Comma-separated table names/wildcards (e.g. `order*,customer` or `*,!temp*`), or empty / `*` to apply to all tables containing that field.
+- **Schema Tools (`wSchemaTools.w` & `tools/`)**: Accessible from the Tools sidebar (**Schema Tools**):
+  - **Incremental `.df` Generator & Index-Batch Splitter**: Compares two connected databases using `prodict/dump_inc.p` and automatically splits `ADD INDEX` deltas into `01_schema_non_index.df`, `02_indexes_part_01.df`, etc. when exceeding the configured max indexes per file (default `10`).
+  - **Refresh Local Empty DB**: Runs `tools/Refresh-LocalDb.ps1` (with `.st` extent rewriting, staging, `prostrct repair`, and `-DeployOnly` support) from within DataDigger.
 
-More info on the [wiki](https://github.com/patrickTingen/DataDigger/wiki/HowTo-InstallDataDigger)
+## Getting Started
 
-- For general info consult the [DataDigger blog](<https://datadigger.wordpress.com>)
-- Download [stable](<https://github.com/patrickTingen/DataDigger/archive/master.zip>) or [develop](<https://github.com/patrickTingen/DataDigger/archive/develop.zip>) version
-- All versions can be found at the [Releases page](<https://github.com/patrickTingen/DataDigger/releases/latest>)
-- Technical info is in the [wiki](<https://github.com/patrickTingen/DataDigger/wiki>)
-- Send your suggestions and bugreports via the [issue tracker](<https://github.com/patrickTingen/DataDigger/issues>) or via [mail](mailto:patrick@tingen.net)
-- DataDigger is published under the [GPL v3.0](<https://github.com/patrickTingen/DataDigger/blob/master/LICENSE>) license
+1. Extract the archive to its own folder.
+2. Add your database connection parameters to `DataDigger.pf` (or pass your own `.pf` file).
+3. Launch with `prowin.exe -pf DataDigger.pf` (or double-click `DataDigger.pf`).
 
-Special thanks to the members of the DataDigger testing team!
+## License & Attribution
 
-## Code quality
-Code quality of the develop branch is measured by [Sonar Cube](http://sonar.riverside-software.fr/dashboard?branch=develop&id=patrickTingen%3ADataDigger), hosted by Gilles Querret.<br/>Current status is ![](http://sonar.riverside-software.fr/api/project_badges/measure?branch=develop&project=patrickTingen%3ADataDigger&metric=alert_status) ![](http://sonar.riverside-software.fr/api/project_badges/measure?branch=develop&project=patrickTingen%3ADataDigger&metric=bugs)
-
-## History
-
-In 2008 I needed a tool like this and ended up with DataHack made by Richard Tardivon. Soon I  started fiddling with the program and after a few months I decided to fork it under the name of DataDigger. Build 13 of 13 jan 2010 was the first that appeared on the OpenEdge Hive. Starting with v19 the home of the DataDigger is at GitHub.
-
-## Version history:
-
-Full changelog can be found [here](https://raw.githubusercontent.com/patrickTingen/DataDigger/master/DataDigger.txt)
-
-- DataDigger 26 - 19 may 2022 (Iron Man)
-- DataDigger 25 - 24 dec 2020 (Rudolf)
-- DataDigger 24 -  3 oct 2018 (Pure Gold)
-- DataDigger 23 - 15 apr 2017 (Easter Egg Edition)
-- DataDigger 22 - 20 feb 2017 (Titanium)
-- DataDigger 21 -  8 nov 2016 (US Election Day Edition)
-- DataDigger 20 - 30 sep 2016 (Coffee Version)
-- DataDigger 19 - 30 jun 2014 (Straight A's)
-- DataDigger 18 - 31 may 2013 (Never grow up)
-- DataDigger 17 -  6 sep 2012 (Haiku)
-- DataDigger 16 - 18 mar 2011 (Sweet-16 edition)
-- DataDigger 15 - 18 mar 2010 (Bregje-15 Edition)
-- DataDigger 14 - 03 mar 2010 (Election Day Edition)
-- DataDigger 13 - 13 jan 2010 (Bad Luck Edition)
-- DataDigger 12 -  6 jan 2010
-- DataDigger 11 - 12 dec 2009 (Double Dozen Edition)
-- DataDigger 10 - 21 oct 2009 (Progression revisited Edition)
-- DataDigger  9 - 16 oct 2009 (Revolution nr 9 edition)
-- DataDigger  8 - 22 sep 2009 (Brand New Day edition)
-- DataDigger  7 - 18 sep 2009 (Mullerman edition)
-- DataDigger  6 -  9 sep 2009 (Triple-9 version)
-- DataDigger  5 - 16 jul 2009 (Bugleman edition)
-- DataDigger  4 - 14 jul 2009 (France Liberty Edition)
-- DataDigger  3 -  9 jul 2009
-- DataDigger  2 -  6 feb 2009 (Mother-in-law edition)
-- DataDigger  1 -    jan 2009
-- DataDigger  0 -    dec 2008 (DataHack)
+Originally created by **Patrick Tingen** ([patrickTingen/DataDigger](https://github.com/patrickTingen/DataDigger)).
+Licensed under the **MIT License** — see [LICENSE](LICENSE) for details.

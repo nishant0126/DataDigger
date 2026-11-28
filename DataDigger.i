@@ -167,6 +167,7 @@ DEFINE TEMP-TABLE ttColumn NO-UNDO
 /* TTs Used for preCaching */
 DEFINE TEMP-TABLE ttFieldCache NO-UNDO LIKE ttField
   INDEX idxTable IS PRIMARY cTableName
+  INDEX idxDbTable          cDatabase cTableName
   .
 DEFINE TEMP-TABLE ttColumnCache NO-UNDO LIKE ttColumn
   .

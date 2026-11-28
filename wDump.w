@@ -32,6 +32,18 @@ DEFINE VARIABLE glAborted              AS LOGICAL    NO-UNDO.
 
 DEFINE STREAM strDump.
 
+DEFINE TEMP-TABLE ttDumpField NO-UNDO
+  FIELD iOrder       AS INTEGER
+  FIELD hField       AS HANDLE
+  FIELD cFieldName   AS CHARACTER
+  FIELD iExtent      AS INTEGER
+  FIELD cFieldFormat AS CHARACTER
+  FIELD cDumpFormat  AS CHARACTER
+  FIELD lIsKey       AS LOGICAL
+  FIELD lSkipData    AS LOGICAL
+  INDEX idxOrder IS PRIMARY iOrder
+  .
+
 /* _UIB-CODE-BLOCK-END */
 &ANALYZE-RESUME
 
@@ -1365,6 +1377,20 @@ PROCEDURE dumpData4GL :
   END.
   cFieldNameFormat = SUBSTITUTE("X(&1)",iMaxLength).
 
+  /* Precompute field handles and metadata once outside the record loop */
+  EMPTY TEMP-TABLE ttDumpField.
+  DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
+    hField = hTTBuffer:BUFFER-FIELD(iCurField).
+    CREATE ttDumpField.
+    ASSIGN
+      ttDumpField.iOrder     = iCurField
+      ttDumpField.hField     = hField
+      ttDumpField.cFieldName = hField:NAME
+      ttDumpField.iExtent    = hField:EXTENT
+      ttDumpField.lIsKey     = (LOOKUP(hField:NAME, cKeyfields) > 0 OR cKeyfields = "")
+      ttDumpField.lSkipData  = (LOOKUP(hField:DATA-TYPE, "raw,clob,blob") > 0)
+      .
+  END.
 
   /* Pump the table data into the table */
   pumpDataLoop:
@@ -1387,20 +1413,20 @@ PROCEDURE dumpData4GL :
 
     /* Keyfields and calculation of name length */
     iNumFields = 0.
-    DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-      hField = hTTBuffer:BUFFER-FIELD(iCurField).
-      iExtBegin = (IF hField:EXTENT = 0 THEN 0 ELSE 1).
-      iExtEnd   = MAXIMUM(hField:EXTENT, 0).
+    FOR EACH ttDumpField:
+      hField    = ttDumpField.hField.
+      iExtBegin = (IF ttDumpField.iExtent = 0 THEN 0 ELSE 1).
+      iExtEnd   = MAXIMUM(ttDumpField.iExtent, 0).
 
       DO iExtent = iExtBegin TO iExtEnd:
         /* Calculate the length of this field name */
-        cFieldName = SUBSTITUTE("&1&2",hField:NAME, IF iExtent > 0 THEN SUBSTITUTE("[&1]",iExtent) ELSE "").
-        iMaxLength = MAXIMUM(iMaxLength,LENGTH(cFieldName)).
+        cFieldName = (IF iExtent > 0 THEN SUBSTITUTE("&1[&2]", ttDumpField.cFieldName, iExtent) ELSE ttDumpField.cFieldName).
+        iMaxLength = MAXIMUM(iMaxLength, LENGTH(cFieldName)).
 
-        IF LOOKUP(hField:NAME, cKeyfields) > 0 OR cKeyfields = "" THEN
+        IF ttDumpField.lIsKey THEN
         DO:
           iNumFields = iNumFields + 1.
-          cFieldValue = getFieldValue(hField,iExtent).
+          cFieldValue = getFieldValue(hField, iExtent).
 
           PUT STREAM strDump UNFORMATTED 
             (IF NUM-ENTRIES(cKeyfields) > 2 THEN (IF iNumFields = 1 THEN "~n  " ELSE "~n    ") ELSE ' ')
@@ -1426,11 +1452,10 @@ PROCEDURE dumpData4GL :
     /* data */
     iNumFields = 0.
     #DataLoop:
-    DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-      hField    = hTTBuffer:BUFFER-FIELD(iCurField).
-      iExtBegin = (IF hField:EXTENT = 0 THEN 0 ELSE 1).
-      iExtEnd   = MAXIMUM(hField:EXTENT, 0).
-      IF LOOKUP(hField:DATA-TYPE, "raw,clob,blob") > 0 THEN NEXT #DataLoop.
+    FOR EACH ttDumpField WHERE ttDumpField.lSkipData = FALSE:
+      hField    = ttDumpField.hField.
+      iExtBegin = (IF ttDumpField.iExtent = 0 THEN 0 ELSE 1).
+      iExtEnd   = MAXIMUM(ttDumpField.iExtent, 0).
 
       DO iExtent = iExtBegin TO iExtEnd:
         /* Place an assign statement every 100 fields */
@@ -1442,9 +1467,9 @@ PROCEDURE dumpData4GL :
           PUT STREAM strDump UNFORMATTED SKIP "ASSIGN".
         END.
 
-        cFieldName = SUBSTITUTE("&1&2",hField:NAME, IF iExtent > 0 THEN SUBSTITUTE("[&1]",iExtent) ELSE "").
+        cFieldName = (IF iExtent > 0 THEN SUBSTITUTE("&1[&2]", ttDumpField.cFieldName, iExtent) ELSE ttDumpField.cFieldName).
         iNumFields = iNumFields + 1.
-        cFieldValue = getFieldValue(hField,iExtent).
+        cFieldValue = getFieldValue(hField, iExtent).
 
         PUT STREAM strDump UNFORMATTED
           SKIP SUBSTITUTE("  &1.&2 = &3"
@@ -1504,13 +1529,13 @@ PROCEDURE dumpDataCSV :
   /* Open outputfile */
   OUTPUT STREAM strDump to value(picFileName) convert target cCodePage.
 
-  /* Pump field names as column headers*/
+  /* Precompute field handles and formats once outside the record loop */
+  EMPTY TEMP-TABLE ttDumpField.
   iField = 0.
   #FieldLoop:
   DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
     hField = hTTBuffer:BUFFER-FIELD(iCurField).
     IF LOOKUP(hField:DATA-TYPE,'raw,clob,blob') > 0 THEN NEXT #FieldLoop.
-    iField = iField + 1.
 
     IF hField:EXTENT > 1 THEN
     DO iExtent = 1 TO hField:EXTENT:
@@ -1524,6 +1549,18 @@ PROCEDURE dumpDataCSV :
        (IF iCurField = 1 THEN "" ELSE cSeparator)
        hField:NAME.
     END.
+
+    FIND ttField WHERE ttField.cFullName = hField:NAME NO-ERROR.
+    IF NOT AVAILABLE ttField THEN NEXT #FieldLoop.
+
+    iField = iField + 1.
+    CREATE ttDumpField.
+    ASSIGN
+      ttDumpField.iOrder       = iField
+      ttDumpField.hField       = hField
+      ttDumpField.iExtent      = hField:EXTENT
+      ttDumpField.cFieldFormat = (IF tbUseCustomizedFormats THEN ttField.cFormat ELSE ttField.cFormatOrg)
+      .
   END.
   PUT STREAM strDump UNFORMATTED SKIP.
 
@@ -1548,32 +1585,21 @@ PROCEDURE dumpDataCSV :
     END.
 
     iNrOfRecords = iNrOfRecords + 1.
-    iField = 0.
 
-    #FieldLoop:
-    DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-      hField = hTTBuffer:BUFFER-FIELD(iCurField).
+    FOR EACH ttDumpField:
+      hField       = ttDumpField.hField.
+      cFieldFormat = ttDumpField.cFieldFormat.
 
-      IF LOOKUP(hField:DATA-TYPE,'raw,clob,blob') > 0 THEN NEXT #FieldLoop.
-      iField = iField + 1.
-
-      /* Find out format of field */
-      FIND ttField WHERE ttField.cFullName = hField:NAME NO-ERROR.
-      IF NOT AVAILABLE ttField THEN NEXT #FieldLoop.
-
-      IF tbUseCustomizedFormats THEN cFieldFormat = ttField.cFormat.
-                                ELSE cFieldFormat = ttField.cFormatOrg.
-
-      IF hField:EXTENT > 1 THEN
-      DO iExtent = 1 TO hField:EXTENT:
+      IF ttDumpField.iExtent > 1 THEN
+      DO iExtent = 1 TO ttDumpField.iExtent:
         PUT STREAM strDump UNFORMATTED
-          (IF iCurField = 1 AND iExtent = 1 THEN "" ELSE cSeparator)
+          (IF ttDumpField.iOrder = 1 AND iExtent = 1 THEN "" ELSE cSeparator)
           QUOTER(TRIM(SUBSTITUTE('&1', STRING(hField:BUFFER-VALUE(iExtent), cFieldFormat)))).
       END.
       ELSE
       DO:
         PUT STREAM strDump UNFORMATTED
-          (IF iCurField = 1 THEN "" ELSE cSeparator)
+          (IF ttDumpField.iOrder = 1 THEN "" ELSE cSeparator)
           QUOTER(TRIM(SUBSTITUTE('&1',STRING(hField:BUFFER-VALUE,cFieldFormat)))).
       END.
     END.
@@ -1621,11 +1647,18 @@ PROCEDURE dumpDataExcel :
   cCsvFile = REPLACE(pcXlsFile,'xlsx','csv').
   OUTPUT STREAM strDump TO VALUE(cCsvFile).
   
-  /* Header */
+  /* Header & precompute field handles once outside the record loop */
   RUN showProgressBar('Dumping to Excel', 0).
+  EMPTY TEMP-TABLE ttDumpField.
   DO iField = 1 TO hBuffer:NUM-FIELDS:
 
     hField = hBuffer:BUFFER-FIELD(iField).
+    CREATE ttDumpField.
+    ASSIGN
+      ttDumpField.iOrder  = iField
+      ttDumpField.hField  = hField
+      ttDumpField.iExtent = hField:EXTENT
+      .
 
     IF hField:EXTENT > 1 THEN
     DO iExtent = 1 TO hField:EXTENT:
@@ -1648,19 +1681,19 @@ PROCEDURE dumpDataExcel :
   
   hQuery:GET-FIRST().
   DO WHILE NOT hQuery:QUERY-OFF-END:
-    DO iField = 1 TO hBuffer:NUM-FIELDS:
+    FOR EACH ttDumpField:
 
-      hField = hBuffer:BUFFER-FIELD(iField).
+      hField = ttDumpField.hField.
 
-      IF hField:EXTENT > 1 THEN
-      DO iExtent = 1 TO hField:EXTENT:
+      IF ttDumpField.iExtent > 1 THEN
+      DO iExtent = 1 TO ttDumpField.iExtent:
         PUT STREAM strDump UNFORMATTED
-          (IF iField = 1 AND iExtent = 1 THEN "" ELSE ";") formatExcelString(hField, iExtent).
+          (IF ttDumpField.iOrder = 1 AND iExtent = 1 THEN "" ELSE ";") formatExcelString(hField, iExtent).
       END.
       ELSE
       DO:
         PUT STREAM strDump UNFORMATTED
-         (IF iField = 1 THEN "" ELSE ";") formatExcelString(hField, 0).
+         (IF ttDumpField.iOrder = 1 THEN "" ELSE ";") formatExcelString(hField, 0).
       END.
     END.
     PUT STREAM strDump SKIP.
@@ -1808,7 +1841,9 @@ PROCEDURE dumpDataHtml :
   PUT STREAM strDump UNFORMATTED
     '<html><body><table border="0"><tr bgcolor="KHAKI">'.
 
-  /* Pump field names as column headers */
+  /* Pump field names as column headers and precompute field metadata */
+  EMPTY TEMP-TABLE ttDumpField.
+  iNrOfRecords = 0.
   #Field:
   DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
     hField = hTTBuffer:BUFFER-FIELD(iCurField).
@@ -1824,7 +1859,20 @@ PROCEDURE dumpDataHtml :
       PUT STREAM strDump UNFORMATTED
         SKIP SUBSTITUTE('<th>&1</th>', hField:NAME).
     END.
+
+    FIND ttField WHERE ttField.cFullName = hField:NAME NO-ERROR.
+    IF NOT AVAILABLE ttField THEN NEXT #Field.
+
+    iNrOfRecords = iNrOfRecords + 1.
+    CREATE ttDumpField.
+    ASSIGN
+      ttDumpField.iOrder       = iNrOfRecords
+      ttDumpField.hField       = hField
+      ttDumpField.iExtent      = hField:EXTENT
+      ttDumpField.cFieldFormat = ttField.cFormat
+      .
   END.
+  iNrOfRecords = 0.
 
   PUT STREAM strDump UNFORMATTED '</tr>'.
 
@@ -1852,20 +1900,14 @@ PROCEDURE dumpDataHtml :
       SUBSTITUTE('<tr bgcolor="&1">', TRIM(STRING(iNrOfRecords MOD 2 = 1,'WHITE/LIGHTYELLOW')) ).
 
     iNrOfRecords = iNrOfRecords + 1.
-    #FieldLoop:
-    DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-      hField = hTTBuffer:BUFFER-FIELD(iCurField).
-      IF LOOKUP(hField:DATA-TYPE,'clob,blob,raw') > 0 THEN NEXT #FieldLoop.
+    FOR EACH ttDumpField:
+      hField = ttDumpField.hField.
 
-      /* Find out format of field */
-      FIND ttField WHERE ttField.cFullName = hField:NAME NO-ERROR.
-      IF NOT AVAILABLE ttField THEN NEXT #FieldLoop.
-
-      DO iExtent = (IF hField:EXTENT = 0 THEN 0 ELSE 1) TO MAXIMUM(0,hField:EXTENT):
+      DO iExtent = (IF ttDumpField.iExtent = 0 THEN 0 ELSE 1) TO MAXIMUM(0, ttDumpField.iExtent):
 
         ASSIGN 
           cData = IF tbUseCustomizedFormats
-                    THEN TRIM(STRING(hField:BUFFER-VALUE(iExtent),ttField.cFormat))
+                    THEN TRIM(STRING(hField:BUFFER-VALUE(iExtent), ttDumpField.cFieldFormat))
                     ELSE hField:BUFFER-VALUE(iExtent) NO-ERROR.
         
         /* "** Value X cannot be displayed using Y. (74) " */
@@ -1910,6 +1952,7 @@ PROCEDURE dumpDataProgressD :
   DEFINE VARIABLE iExtent             AS INTEGER     NO-UNDO.
   DEFINE VARIABLE iNrOfRecords        AS INTEGER     NO-UNDO.
   DEFINE VARIABLE iTimeStarted        AS INT64       NO-UNDO.
+  DEFINE VARIABLE hField              AS HANDLE      NO-UNDO.
   DEFINE VARIABLE iTrailer            AS INT64       NO-UNDO.
   DEFINE VARIABLE lFirstFieldOfRecord AS LOGICAL     NO-UNDO.
   DEFINE VARIABLE cCodePage           AS CHARACTER   NO-UNDO.
@@ -1935,6 +1978,24 @@ PROCEDURE dumpDataProgressD :
   iBack = SEEK(strDump) - 1.
   SEEK STREAM strDump TO 0.
 
+  /* Precompute field handles once outside the record loop */
+  EMPTY TEMP-TABLE ttDumpField.
+  #FieldLoop:
+  DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
+    hField = hTTBuffer:BUFFER-FIELD(iCurField).
+    IF hField:DATA-TYPE = 'RECID' THEN NEXT #FieldLoop.
+    IF cbiFieldSelection = 2 AND LOOKUP(hField:NAME, picSelectedFields) = 0 THEN NEXT #FieldLoop.
+
+    iExtent = iExtent + 1.
+    CREATE ttDumpField.
+    ASSIGN
+      ttDumpField.iOrder  = iExtent
+      ttDumpField.hField  = hField
+      ttDumpField.iExtent = hField:EXTENT
+      .
+  END.
+  iExtent = 0.
+
   pumpDataLoop:
   REPEAT:
     hQuery:GET-NEXT().
@@ -1953,16 +2014,8 @@ PROCEDURE dumpDataProgressD :
       IF glAborted THEN LEAVE pumpDataLoop.
     END.
 
-    #FieldLoop:
-    DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-
-      IF hTTBuffer:BUFFER-FIELD(iCurField):DATA-TYPE = 'RECID' THEN NEXT #FieldLoop.
-
-      IF cbiFieldSelection = 2 THEN
-      DO:
-        cField = hTTBuffer:BUFFER-FIELD(iCurField):NAME.
-        IF LOOKUP(cField,picSelectedFields) = 0 THEN NEXT #FieldLoop.
-      END.
+    FOR EACH ttDumpField:
+      hField = ttDumpField.hField.
 
       IF lFirstFieldOfRecord THEN
         lFirstFieldOfRecord = FALSE.
@@ -1972,8 +2025,8 @@ PROCEDURE dumpDataProgressD :
         PUT STREAM strDump CONTROL ' ':u.
       END.
 
-      IF hTTBuffer:BUFFER-FIELD(iCurField):extent > 1 THEN
-      DO iExtent = 1 TO hTTBuffer:BUFFER-FIELD(iCurField):extent:
+      IF ttDumpField.iExtent > 1 THEN
+      DO iExtent = 1 TO ttDumpField.iExtent:
 
         IF iExtent > 1 THEN
         DO:
@@ -1981,10 +2034,10 @@ PROCEDURE dumpDataProgressD :
           PUT STREAM strDump CONTROL ' ':u.
         END.
 
-        EXPORT STREAM strDump hTTBuffer:BUFFER-FIELD(iCurField):buffer-value(iExtent).
+        EXPORT STREAM strDump hField:BUFFER-VALUE(iExtent).
       END.
       ELSE
-        EXPORT STREAM strDump hTTBuffer:BUFFER-FIELD(iCurField):buffer-value.
+        EXPORT STREAM strDump hField:BUFFER-VALUE.
 
     END. /* Fields */
   END. /* while hTTBuffer:available */
@@ -2055,13 +2108,13 @@ PROCEDURE dumpDataTxt :
   /* Open outputfile */
   OUTPUT STREAM strDump TO VALUE(picFileName) CONVERT TARGET cCodePage.
 
-  /* Pump field names as column headers*/
+  /* Pump field names as column headers and precompute field metadata */
+  EMPTY TEMP-TABLE ttDumpField.
   iField = 0.
   #FieldLoop:
   DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
     hField = hTTBuffer:BUFFER-FIELD(iCurField).
     IF LOOKUP(hField:DATA-TYPE,'raw,clob,blob') > 0 THEN NEXT #FieldLoop.
-    iField = iField + 1.
 
     /* Take the larger one of name and actual format */
     cName = (IF hField:EXTENT > 1
@@ -2080,10 +2133,15 @@ PROCEDURE dumpDataTxt :
     IF hField:DATA-TYPE = 'date' THEN iLength = MAXIMUM(iLength,10).
     cDumpFormat = SUBSTITUTE('X(&1)', iLength).
 
-    /* Save for future use */
-    cDumpFormatList  = cDumpFormatList  + cDumpFormat  + chr(1).
-    cFieldFormatList = cFieldFormatList + cFieldFormat + chr(1).
-
+    iField = iField + 1.
+    CREATE ttDumpField.
+    ASSIGN
+      ttDumpField.iOrder       = iField
+      ttDumpField.hField       = hField
+      ttDumpField.iExtent      = hField:EXTENT
+      ttDumpField.cFieldFormat = cFieldFormat
+      ttDumpField.cDumpFormat  = cDumpFormat
+      .
 
     IF hField:EXTENT > 1 THEN
     DO iExtent = 1 TO hField:EXTENT:
@@ -2100,25 +2158,16 @@ PROCEDURE dumpDataTxt :
 
 
   /* And nice lines below them please */
-  iField = 0.
-  #FieldLoop:
-  DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-    hField = hTTBuffer:BUFFER-FIELD(iCurField).
-    IF LOOKUP(hField:DATA-TYPE,'raw,clob,blob') > 0 THEN NEXT #FieldLoop.
-    iField = iField + 1.
-
-    cFieldFormat = ENTRY(iField,cFieldFormatList,CHR(1)).
-    cDumpFormat  = ENTRY(iField,cDumpFormatList, CHR(1)).
-
-    IF hField:EXTENT > 1 THEN
-    DO iExtent = 1 TO hField:EXTENT:
+  FOR EACH ttDumpField:
+    IF ttDumpField.iExtent > 1 THEN
+    DO iExtent = 1 TO ttDumpField.iExtent:
       PUT STREAM strDump UNFORMATTED
-        STRING(FILL('-', 1000),cDumpFormat) ' '.
+        STRING(FILL('-', 1000), ttDumpField.cDumpFormat) ' '.
     END.
     ELSE
     DO:
       PUT STREAM strDump UNFORMATTED
-        STRING(FILL('-', 1000),cDumpFormat) ' '.
+        STRING(FILL('-', 1000), ttDumpField.cDumpFormat) ' '.
     END.
   END.
   PUT STREAM strDump UNFORMATTED SKIP.
@@ -2144,18 +2193,13 @@ PROCEDURE dumpDataTxt :
     END.
 
     iNrOfRecords = iNrOfRecords + 1.
-    iField = 0.
-    #FieldLoop:
-    DO iCurField = 1 TO hTTBuffer:NUM-FIELDS:
-      hField = hTTBuffer:BUFFER-FIELD(iCurField).
-      IF LOOKUP(hField:DATA-TYPE,'raw,clob,blob') > 0 THEN NEXT #FieldLoop.
-      iField = iField + 1.
+    FOR EACH ttDumpField:
+      hField       = ttDumpField.hField.
+      cFieldFormat = ttDumpField.cFieldFormat.
+      cDumpFormat  = ttDumpField.cDumpFormat.
 
-      cFieldFormat = ENTRY(iField,cFieldFormatList,CHR(1)).
-      cDumpFormat  = ENTRY(iField,cDumpFormatList, CHR(1)).
-
-      IF hField:EXTENT > 1 THEN
-      DO iExtent = 1 TO hField:EXTENT:
+      IF ttDumpField.iExtent > 1 THEN
+      DO iExtent = 1 TO ttDumpField.iExtent:
         PUT STREAM strDump UNFORMATTED
           STRING( SUBSTITUTE('&1', STRING(hField:BUFFER-VALUE(iExtent), cFieldFormat)), cDumpFormat ) ' '.
       END.

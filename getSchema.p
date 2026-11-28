@@ -61,7 +61,6 @@ FOR EACH bDb   NO-LOCK
 
   FOR EACH bField 
     WHERE bField._File-recid = RECID(bFile) NO-LOCK:
-    bTable.cFields = bTable.cFields + ',' + bField._Field-name.
+    bTable.cFields = (IF bTable.cFields = '' THEN bField._Field-name ELSE bTable.cFields + ',' + bField._Field-name).
   END.
-  bTable.cFields = TRIM(bTable.cFields,',').
 END.

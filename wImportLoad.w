@@ -35,6 +35,13 @@ DEFINE VARIABLE giDataEvenRowColor AS INTEGER NO-UNDO EXTENT 2.
 DEFINE VARIABLE giDataErrorColor   AS INTEGER NO-UNDO EXTENT 2.
 DEFINE VARIABLE giMaxFilterHistory AS INTEGER NO-UNDO.
 
+DEFINE TEMP-TABLE ttKeyField NO-UNDO
+  FIELD iOrder     AS INTEGER
+  FIELD cFieldName AS CHARACTER
+  FIELD hXmlField  AS HANDLE
+  INDEX idxOrder IS PRIMARY iOrder
+  .
+
 /* _UIB-CODE-BLOCK-END */
 &ANALYZE-RESUME
 
@@ -738,6 +745,17 @@ PROCEDURE loadData :
     hXmlQuery:QUERY-PREPARE(SUBSTITUTE("PRESELECT EACH &1",hXmlBuffer:NAME)).
     hXmlQuery:QUERY-OPEN().
 
+    /* Precompute key field handles once outside the record loop */
+    EMPTY TEMP-TABLE ttKeyField.
+    DO iField = 1 TO NUM-ENTRIES(cKeyFields):
+      CREATE ttKeyField.
+      ASSIGN
+        ttKeyField.iOrder     = iField
+        ttKeyField.cFieldName = ENTRY(iField, cKeyFields)
+        ttKeyField.hXmlField  = hXmlBuffer:BUFFER-FIELD(ttKeyField.cFieldName)
+        .
+    END.
+
     /* Walk through all records of the query */
     XmlLoop:
     REPEAT WHILE hXmlQuery:GET-NEXT():
@@ -745,14 +763,14 @@ PROCEDURE loadData :
       /* See if there is a record in the database with the same unique key */
       cQuery = "".
 
-      DO iField = 1 TO NUM-ENTRIES(cKeyFields):
+      FOR EACH ttKeyField:
         cQuery = SUBSTITUTE("&1 &2 &3.&4.&5 = &6"
                            , cQuery
-                           , (IF iField = 1 THEN "WHERE" ELSE "AND")
+                           , (IF ttKeyField.iOrder = 1 THEN "WHERE" ELSE "AND")
                            , picDatabase
                            , picTableName
-                           , ENTRY(iField,cKeyFields)
-                           , QUOTER(hXmlBuffer:BUFFER-FIELD(ENTRY(iField,cKeyFields)):BUFFER-VALUE)
+                           , ttKeyField.cFieldName
+                           , QUOTER(ttKeyField.hXmlField:BUFFER-VALUE)
                            ).
       END.
 
